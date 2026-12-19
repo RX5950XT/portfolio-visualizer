@@ -741,27 +741,23 @@ export default function DashboardPage() {
         portfolioId={currentPortfolioId}
         refreshKey={chartRefreshKey}
         totalAssets={totalValueTWD}
+        holdings={(
+          <HoldingList
+            holdings={aggregatedHoldings}
+            exchangeRate={exchangeRate}
+            totalValue={totalValueTWD}
+            onEdit={(h) => {
+              setEditingHolding(h);
+              setShowForm(true);
+            }}
+            onDelete={handleDeleteClick}
+            onSell={canEdit ? (h) => setSellTarget(h) : undefined}
+            readOnly={!canEdit}
+            weightedExpenseRatio={weightedExpenseRatio}
+          />
+        )}
         onTransactionsChange={refreshData}
       />
-
-      {/* 持股清單 */}
-      <div className="card">
-        <h2 className="text-lg font-semibold mb-4">持股清單</h2>
-
-        <HoldingList
-          holdings={aggregatedHoldings}
-          exchangeRate={exchangeRate}
-          totalValue={totalValueTWD}
-          onEdit={(h) => {
-            setEditingHolding(h);
-            setShowForm(true);
-          }}
-          onDelete={handleDeleteClick}
-          onSell={canEdit ? (h) => setSellTarget(h) : undefined}
-          readOnly={!canEdit}
-          weightedExpenseRatio={weightedExpenseRatio}
-        />
-      </div>
 
       {/* 新增/編輯表單彈窗 */}
       {showForm && (
