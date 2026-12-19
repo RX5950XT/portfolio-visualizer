@@ -24,9 +24,9 @@ import {
 } from '@/lib/metrics';
 
 // 無風險利率（年化）：台美折衷，用於 Sharpe；可日後移入設定
-const RISK_FREE = 0.015;
+export const RISK_FREE = 0.015;
 // 美股配息對台灣居民預扣 30%，績效只算實際入帳的部分
-const US_DIVIDEND_WITHHOLDING = 0.3;
+export const US_DIVIDEND_WITHHOLDING = 0.3;
 
 interface SellTxRow {
   holding_id: string;
@@ -299,6 +299,7 @@ export async function getMetrics(request: Request, session: Session) {
         date,
         drawdown: ddSeries[i],
         benchmark: benchmarkDd ? benchmarkDd[i] : null,
+        growth: twrIndex[i], // 供組合回測疊圖比較
       })),
     };
 

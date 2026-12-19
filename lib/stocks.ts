@@ -1,6 +1,7 @@
 // Yahoo Finance 股價抓取邏輯
 
 import { fetchQuoteSummary } from '@/lib/yahoo-crumb';
+import type { PriceSeries } from '@/lib/backtest';
 
 const YAHOO_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
@@ -174,6 +175,45 @@ export async function fetchDividends(
   } catch (error) {
     console.error(`取得 ${symbol} 配息失敗:`, error);
     return [];
+  }
+}
+
+// 一次取得長期收盤價與配息（原始資料，未修正 Yahoo 的壞點）；抓不到時兩者皆為空。
+// 結束日固定到「天」，同一天內的網址不變，1 小時快取才會生效
+export async function fetchPriceSeries(
+  symbol: string,
+  startDate: string,
+  endDate: string
+): Promise<PriceSeries> {
+  try {
+    const period1 = Math.floor(Date.parse(startDate) / 1000);
+    const period2 = Math.floor(Date.parse(endDate) / 1000) + 86_400;
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&period1=${period1}&period2=${period2}&events=div`;
+    const res = await fetchWithTimeout(url, 12000, 3600);
+    if (!res.ok) return { closes: [], dividends: [] };
+
+    const result = (await res.json()).chart?.result?.[0];
+    const timestamps: number[] = result?.timestamp ?? [];
+    const closes: (number | null)[] = result?.indicators?.quote?.[0]?.close ?? [];
+    const dividends = Object.values(
+      (result?.events?.dividends ?? {}) as Record<string, { amount: number; date: number }>
+    );
+    const toDate = new Intl.DateTimeFormat('en-CA', {
+      timeZone: result?.meta?.exchangeTimezoneName || 'UTC',
+    });
+    const format = (seconds: number): string => toDate.format(new Date(seconds * 1000));
+    return {
+      closes: timestamps.flatMap((ts, i) => {
+        const close = closes[i];
+        return typeof close === 'number' && close > 0 ? [{ date: format(ts), close }] : [];
+      }),
+      dividends: dividends
+        .filter(({ amount }) => amount > 0)
+        .map(({ amount, date }) => ({ date: format(date), amount })),
+    };
+  } catch (error) {
+    console.error(`取得 ${symbol} 長期歷史失敗:`, error);
+    return { closes: [], dividends: [] };
   }
 }
 

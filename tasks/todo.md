@@ -42,6 +42,11 @@
 - 預設假設在 `assumptions.ts`，更新時數字與說明期間要一起改。Yahoo 的 0050 在 2014 年前未調整分割、USDTWD 2014 有壞點，不可直接拿來算；0050 用 FinMind 價格＋除息還原。VT 為台幣計、配息扣 30%。
 - 0050 歷史平均 14.8% 被 2024～2026 拉高，算到 2023 年底只有 9.6%，所以另設「保守」。
 
+## 組合回測（績效分析分頁內，`lib/backtest.ts`、`lib/analytics/backtest.ts`）
+- 權重取自 `buildPortfolioContext` 的目前市值（不含現金），與實際績效共用 `lib/metrics.ts` 公式和 `performance-parts.tsx` 圖卡；未加進 MCP。
+- 起日受最晚有資料的持股限制。Yahoo 壞資料在 `lib/backtest.ts` 修正：台股跳動超過 25% 視為分割未還原；0050 在 2013 年前缺配息、2014 那筆未調整，改用寫死的實際值，且只用 2009/4 之後（之前收盤價誤記成漲跌停價）；其他台股 ETF 只用 2015 年後。
+- 0050 已與 FinMind 還原報酬對帳（2009/4/2 起 1492% 對 1489%，五年 192.9% 對 192.7%）。對帳腳本 `output/verify-backtest-api.mjs`。
+
 ## 驗證方式
 - `npm test`、`npx tsc --noEmit`、`npm run lint`（0 error，既有 4～5 個 warning）、`npm run build`。
 - 安全／寫入類測試用 `supabase start` 開隔離本機庫；`NEXT_PUBLIC_*` 在 build 時寫死，連別的庫要帶環境變數重 build。
