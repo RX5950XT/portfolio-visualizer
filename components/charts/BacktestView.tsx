@@ -19,7 +19,7 @@ import {
   type UnderwaterPoint,
 } from '@/components/charts/performance-parts';
 import { AXIS, ChartTooltip, formatAxisWan, GRID, LEGEND_STYLE } from '@/components/planner/chart-theme';
-import { Segmented, StickyAnswer, TextButton } from '@/components/planner/fields';
+import { ControlGroup, ControlPanel, Segmented, StickyAnswer, TextButton } from '@/components/planner/fields';
 import { formatWan } from '@/components/planner/format';
 import type { BacktestPeriod, BacktestSettings } from '@/lib/backtest-settings';
 import { taipeiDate } from '@/lib/chart-period';
@@ -112,20 +112,21 @@ export default function BacktestView({ portfolioId, refreshKey, settings, onChan
 
   return (
     <div className="grid min-w-0 gap-6 lg:grid-cols-[19rem_minmax(0,1fr)]" aria-busy={busy}>
-      <div className="min-w-0 space-y-4">
-        {result && result.returns.total !== null && (
-          <StickyAnswer label="100 萬變成" value={formatWan(START_WAN * (1 + result.returns.total))} />
-        )}
-        <Segmented label="回測多久" value={period} onChange={(next) => onChange({ period: next })}
+      <ControlPanel answer={result && result.returns.total !== null && (
+        <StickyAnswer label="100 萬變成" value={formatWan(START_WAN * (1 + result.returns.total))} />
+      )}>
+        <ControlGroup title="回測多久">
+          <Segmented layout="fill" label="回測多久" value={period} onChange={(next) => onChange({ period: next })}
           options={[
             ...(actual ? [{ value: 'actual' as const, label: '實際同期' }] : []),
             { value: '3', label: '3年' }, { value: '5', label: '5年' },
             { value: '10', label: '10年' }, { value: 'max', label: '最長' },
           ]} />
-        <Segmented label="比例跑掉時" value={settings.rebalance} onChange={(rebalance) => onChange({ rebalance })}
+          <Segmented layout="row" label="比例跑掉時" value={settings.rebalance} onChange={(rebalance) => onChange({ rebalance })}
           options={[{ value: 'yearly', label: '每年調回' }, { value: 'none', label: '放著不動' }]} />
+        </ControlGroup>
         <HoldingPicker data={data} excluded={excluded} onToggle={toggle} onReset={() => setExcluded([])} />
-      </div>
+      </ControlPanel>
 
       <div className={`min-w-0 transition-opacity ${busy ? 'opacity-50' : ''}`}>
         {error && <p className="mb-3 text-sm text-danger" role="alert">{error}</p>}
@@ -173,32 +174,36 @@ function HoldingPicker({ data, excluded, onToggle, onReset }: {
   const limitDate = holdings.find(({ symbol }) => symbol === limitedBy)?.firstDate;
 
   return (
-    <div>
-      <div className="mb-1 flex items-center justify-between gap-3">
-        <p className="text-sm">目前持股</p>
-        {excluded.length > 0
-          ? <TextButton onClick={onReset}>全部選回</TextButton>
-          : <span className="text-xs text-muted">占比 · 同期報酬</span>}
+    <section className="min-w-0 lg:border-t lg:border-border lg:pt-4">
+      <div className="flex min-h-6 items-center gap-2 text-xs text-muted">
+        <h3 className="text-sm font-semibold text-foreground">目前持股</h3>
+        <span className="flex-1">{excluded.length > 0 && <TextButton onClick={onReset}>全部選回</TextButton>}</span>
+        <span>占比</span>
+        <span className="w-18 text-right">同期報酬</span>
       </div>
-      <ul className="divide-y divide-border/50 border-y border-border">
+      <ul className="mt-1">
         {holdings.map(({ symbol, firstDate, weight, total }) => {
           const checked = firstDate !== null && !excluded.includes(symbol);
+          const hasResult = checked && total !== null;
           return (
             <li key={symbol}>
-              <label className={`flex min-h-11 items-center gap-3 text-sm ${checked ? '' : 'text-muted'}`}>
+              <label className={`relative flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md text-sm hover:bg-border/40 has-disabled:cursor-default pointer-coarse:min-h-11 ${checked ? '' : 'text-muted'}`}>
                 <input type="checkbox" checked={checked} onChange={() => onToggle(symbol)}
                   disabled={firstDate === null || (checked && selected.length === 1)}
                   className="h-4 w-4 shrink-0 accent-primary scheme-dark" />
                 <span className="min-w-0 flex-1 truncate font-medium">{symbol}</span>
-                {firstDate === null ? <span className="text-xs">抓不到歷史價</span>
-                  : checked && total !== null && (
-                    <>
-                      <span className="tabular-nums text-muted">{pct(weight)}</span>
-                      <span className={`w-20 text-right font-semibold tabular-nums ${total >= 0 ? 'text-up' : 'text-down'}`}>
-                        {pct(total, true)}
-                      </span>
-                    </>
-                  )}
+                {firstDate === null && <span className="text-xs">抓不到歷史價</span>}
+                {hasResult && (
+                  <>
+                    <span className="h-1 w-12 shrink-0 overflow-hidden rounded-full bg-border" aria-hidden="true">
+                      <span className="block h-full rounded-full bg-primary" style={{ width: `${weight * 100}%` }} />
+                    </span>
+                    <span className="w-11 text-right tabular-nums text-muted">{pct(weight)}</span>
+                    <span className={`w-18 text-right font-semibold tabular-nums ${total >= 0 ? 'text-up' : 'text-down'}`}>
+                      {pct(total, true)}
+                    </span>
+                  </>
+                )}
               </label>
             </li>
           );
@@ -206,11 +211,10 @@ function HoldingPicker({ data, excluded, onToggle, onReset }: {
       </ul>
       {limitedBy && limitDate && (
         <p className="mt-2 text-xs text-muted">
-          {limitedBy} 的資料從 {limitDate} 開始，所以最早只能從這天算起。
-          {selected.length > 1 && '取消勾選它可以看更久。'}
+          {limitedBy} 的資料從 {limitDate} 開始{selected.length > 1 ? '，取消勾選可看更久。' : '。'}
         </p>
       )}
-    </div>
+    </section>
   );
 }
 

@@ -1,15 +1,18 @@
 import { PORTFOLIOS, PRESETS, type Market, type PortfolioId } from './assumptions.ts';
 import { MAX_YEARS } from './simulation.ts';
+import type { SpendRule } from './spending.ts';
 
 // 金額單位：萬元。null = 跟著目前總資產／4% 法則走，使用者改過才固定下來
 export interface PlannerSettings {
-  mode: 'save' | 'spend';
+  mode: 'save' | 'spend' | 'life';
   saveInitial: number | null;
   monthly: number;
   annualRaise: number;
   saveYears: number;
   spendInitial: number | null;
-  annualSpend: number | null;
+  annualSpend: number | null; // 上下限法為第一年的金額
+  lifeSpend: number | null; // 「存到領」的提領金額；起始資產不同，與 annualSpend 分開記
+  rule: SpendRule;
   freq: 1 | 12;
   spendYears: number;
   portfolio: PortfolioId;
@@ -37,6 +40,8 @@ export const DEFAULT_SETTINGS: PlannerSettings = {
   saveYears: 20,
   spendInitial: null,
   annualSpend: null,
+  lifeSpend: null,
+  rule: 'fixed',
   freq: 1,
   spendYears: 30,
   portfolio: 'half',
@@ -80,13 +85,15 @@ export function parseSettings(raw: unknown): PlannerSettings {
   const source = isRecord(raw) ? raw : {};
   const base = DEFAULT_SETTINGS;
   return {
-    mode: source.mode === 'spend' ? 'spend' : 'save',
+    mode: source.mode === 'spend' || source.mode === 'life' ? source.mode : base.mode,
     saveInitial: readOptional(source.saveInitial, LIMITS.money),
     monthly: readNumber(source.monthly, LIMITS.money, base.monthly),
     annualRaise: readNumber(source.annualRaise, LIMITS.raise, base.annualRaise),
     saveYears: Math.round(readNumber(source.saveYears, LIMITS.years, base.saveYears)),
     spendInitial: readOptional(source.spendInitial, LIMITS.startMoney),
     annualSpend: readOptional(source.annualSpend, LIMITS.money),
+    lifeSpend: readOptional(source.lifeSpend, LIMITS.money),
+    rule: source.rule === 'band' ? 'band' : 'fixed',
     freq: source.freq === 12 ? 12 : 1,
     spendYears: Math.round(readNumber(source.spendYears, LIMITS.spendYears, base.spendYears)),
     portfolio: PORTFOLIOS.find(({ id }) => id === source.portfolio)?.id ?? base.portfolio,

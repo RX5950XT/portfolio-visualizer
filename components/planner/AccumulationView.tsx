@@ -5,11 +5,12 @@ import { ArrowRight } from 'lucide-react';
 import { Area, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import AssumptionsEditor from '@/components/planner/AssumptionsEditor';
 import { AXIS, ChartTooltip, formatAxisWan, GRID, LEGEND_STYLE } from '@/components/planner/chart-theme';
-import { NumberField, Stat, StickyAnswer, TextButton } from '@/components/planner/fields';
+import { ControlGroup, ControlPanel, Stat, StickyAnswer } from '@/components/planner/fields';
 import { formatPercent, formatWan } from '@/components/planner/format';
+import { SavingFields } from '@/components/planner/plan-fields';
 import { accumulate, type AccumulationPoint } from '@/lib/planner/accumulation';
 import { blendedGrowth, PORTFOLIOS } from '@/lib/planner/assumptions';
-import { LIMITS, type PlannerSettings } from '@/lib/planner/settings';
+import type { PlannerSettings } from '@/lib/planner/settings';
 
 interface Props {
   settings: PlannerSettings;
@@ -32,24 +33,13 @@ export default function AccumulationView({ settings, currentAssets, onChange }: 
   const gain = end.value - end.principal;
 
   return (
-    <div className="grid min-w-0 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-      <div className="min-w-0 space-y-4">
-        <StickyAnswer label={`${settings.saveYears} 年後大約有`} value={formatWan(end.value)} />
-        <NumberField label="現在有" unit="萬" value={initial} decimals={1} range={LIMITS.money}
-          slider={{ min: 0, max: 3000, step: 10 }} onChange={(saveInitial) => onChange({ saveInitial })}
-          hint={settings.saveInitial === null
-            ? '自動帶入目前總資產'
-            : <TextButton onClick={() => onChange({ saveInitial: null })}>改回目前總資產 {formatWan(currentAssets)}</TextButton>} />
-        <NumberField label="每月投入" unit="萬" value={settings.monthly} decimals={2} range={LIMITS.money}
-          slider={{ min: 0, max: 20, step: 0.1 }} onChange={(monthly) => onChange({ monthly })} />
-        <NumberField label="每年多投入" unit="%" value={settings.annualRaise * 100} decimals={1}
-          range={[0, LIMITS.raise[1] * 100]} slider={{ min: 0, max: 20, step: 0.5 }}
-          onChange={(raise) => onChange({ annualRaise: raise / 100 })} />
-        <NumberField label="投入幾年" unit="年" value={settings.saveYears} range={LIMITS.years}
-          slider={{ min: 1, max: LIMITS.years[1], step: 1 }}
-          onChange={(years) => onChange({ saveYears: Math.round(years) })} />
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[19rem_minmax(0,1fr)]">
+      <ControlPanel answer={<StickyAnswer label={`${settings.saveYears} 年後大約有`} value={formatWan(end.value)} />}>
+        <ControlGroup title="存錢">
+          <SavingFields settings={settings} currentAssets={currentAssets} onChange={onChange} />
+        </ControlGroup>
         <AssumptionsEditor settings={settings} onChange={onChange} />
-      </div>
+      </ControlPanel>
 
       <div className="min-w-0 space-y-5">
         <div>
@@ -71,16 +61,10 @@ export default function AccumulationView({ settings, currentAssets, onChange }: 
           <p className="text-xs text-muted">假設每年報酬都一樣；實際上每年有好有壞。未計稅費。</p>
           <button
             type="button"
-            disabled={end.realValue < LIMITS.startMoney[0]}
-            onClick={() => onChange({
-              mode: 'spend',
-              // 提領頁全用今天的購買力計算，所以帶過去的是扣掉物價後的金額
-              spendInitial: Math.min(LIMITS.startMoney[1], Math.round(end.realValue)),
-              annualSpend: null,
-            })}
+            onClick={() => onChange({ mode: 'life' })}
             className="btn-primary flex min-h-11 items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
-            用這筆錢試算提領
+            接著看提領
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>

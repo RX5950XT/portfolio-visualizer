@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { accumulate } from './accumulation.ts';
 import { blendedGrowth, PRESETS, type Market } from './assumptions.ts';
+import { analyzeLifetime, simulateLifetime, type LifetimeParams } from './lifetime.ts';
 import { DEFAULT_SETTINGS, parseSettings } from './settings.ts';
 import { analyze, simulate, type SimulationParams } from './simulation.ts';
+import { BAND } from './spending.ts';
 
 const near = (actual: number, expected: number, tolerance: number): void =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} ≠ ${expected} ± ${tolerance}`);
@@ -107,6 +109,103 @@ describe('提領模擬', () => {
   });
 });
 
+describe('存到領', () => {
+  const life = (patch: Partial<LifetimeParams> = {}): LifetimeParams => ({
+    market, crash: false, twWeight: 0.5, saveYears: 20, annualRaise: 0.03, spendYears: 30, freq: 1, seed: 7, ...patch,
+  });
+  const steady: Market = {
+    tw: { growth: 0.06, volatility: 0 }, vt: { growth: 0.06, volatility: 0 }, correlation: 0.5, inflation: 0.02,
+  };
+
+  it('零波動時，存錢段等於定期定額、提領段等於期初年金公式', () => {
+    for (const freq of [1, 12] as const) {
+      const sim = simulateLifetime(life({ market: steady, freq }), 10);
+      const saved = accumulate({ initial: 100, monthly: 2, annualRaise: 0.03, years: 20, growth: 0.06, inflation: 0.02 });
+      const result = analyzeLifetime(sim, { initial: 100, monthly: 2, annualSpend: 40, spendRate: 0 });
+      saved.forEach(({ realValue }, year) => near(result.fan[year].p50, realValue, 1e-2));
+      const step = (1.06 / 1.02) ** (1 / freq);
+      const safe = saved[20].realValue * freq * ((1 - 1 / step) / (1 - step ** -(30 * freq)));
+      near(result.methods.fixed.safeFirst, safe, 1e-2);
+      if (freq === 1) near(result.fan[21].p50, (saved[20].realValue - 40) * step, 1e-2);
+      const at = (annualSpend: number): number => analyzeLifetime(sim, { initial: 100, monthly: 2, annualSpend, spendRate: 0 }).success;
+      assert.deepEqual([at(safe * 0.999), at(safe * 1.001)], [1, 0]);
+    }
+  });
+
+  it('不投入也不提領時，一年後中位數等於混合配置的實質報酬', () => {
+    const sim = simulateLifetime(life({ saveYears: 1 }), 100_000);
+    const { success, retire } = analyzeLifetime(sim, { initial: 100, monthly: 0, annualSpend: 0, spendRate: 0 });
+    assert.equal(success, 1);
+    near(retire.p50, 100 * (1 + blendedGrowth(market, 0.5)) / 1.013, 1);
+  });
+
+  it('九成把握的提領金額代回去，成功率約九成', () => {
+    const sim = simulateLifetime(life({ crash: true }), 20_000);
+    const amounts = { initial: 300, monthly: 2, annualSpend: 0, spendRate: 0 };
+    const { safeFirst: safeSpend } = analyzeLifetime(sim, amounts).methods.fixed;
+    near(analyzeLifetime(sim, { ...amounts, annualSpend: safeSpend * 0.9999 }).success, 0.9, 0.001);
+    const tooMuch = analyzeLifetime(sim, { ...amounts, annualSpend: safeSpend * 1.5 });
+    assert.ok(tooMuch.unluckyYear !== null && tooMuch.unluckyYear <= 30);
+  });
+});
+
+describe('上下限法', () => {
+  it('與逐年直接推算完全一致，每年增減不超過上下限', () => {
+    const rate = 0.06;
+    const sim = simulate(params(), 2000);
+    const paths = sim.portfolios[1];
+    const result = analyze(sim, rate, 1, 'band');
+    const runs = Array.from({ length: 2000 }, (_, i) => {
+      let balance = 1, spend = rate, alive = true, lowest = Infinity, previous = 1;
+      paths.growth.forEach((growth, year) => {
+        if (year > 0) spend = Math.min(spend * (1 + BAND.up), Math.max(spend * (1 - BAND.down), rate * balance));
+        const paid = alive ? Math.min(spend, balance) : 0;
+        if (balance < spend) alive = false;
+        lowest = Math.min(lowest, paid);
+        balance = alive ? (balance - spend) * (growth[i] / previous) : 0;
+        previous = growth[i];
+      });
+      return { balance, alive, lowest };
+    });
+    const pick = (values: number[], level: number): number => values.sort((a, b) => a - b)[Math.floor(2000 * level)];
+    near(result.summaries[1].success, runs.filter(({ alive }) => alive).length / 2000, 0.001);
+    near(result.fan[30].p50, pick(runs.map(({ balance }) => balance), 0.5), 1e-3);
+    near(result.methods.band.lowestTypical, pick(runs.map(({ lowest }) => lowest), 0.5), 1e-5);
+    near(result.methods.band.lowestUnlucky, pick(runs.map(({ lowest }) => lowest), 0.1), 1e-5);
+  });
+
+  it('零波動每月提領：每年固定調降 2.5%，資產照期初年金扣款', () => {
+    const flat: Market = { tw: { growth: 0, volatility: 0 }, vt: { growth: 0, volatility: 0 }, correlation: 0, inflation: 0 };
+    const { income, fan } = analyze(simulate(params({ market: flat, freq: 12, years: 5 }), 10), 0.06, 1, 'band');
+    // 資產每年少 6%，依比例要減超過 2.5%，所以剛好卡在下限
+    income?.forEach(({ p50 }, year) => near(p50, 0.06 * 0.975 ** year, 1e-6));
+    near(fan[5].p50, 1 - 0.06 * ((1 - 0.975 ** 5) / 0.025), 1e-5);
+  });
+
+  it('逐年推算的固定提領與公式解相同；九成把握的比例代回去成功率約九成', () => {
+    for (const freq of [1, 12] as const) {
+      const sim = simulate(params({ market: PRESETS[1].market, freq }), 30_000);
+      const { summaries, methods, fan } = analyze(sim, 0.045, 1);
+      near(methods.fixed.success, summaries[1].success, 1e-4);
+      near(methods.fixed.medianEnd, fan[30].p50, 1e-3);
+      near(methods.fixed.safeFirst, summaries[1].safeRate, 1e-4);
+      const { safeFirst } = methods.band;
+      near(analyze(sim, safeFirst, 1, 'band').summaries[1].success, 0.9, 0.003);
+      assert.ok(safeFirst > methods.fixed.safeFirst);
+    }
+  });
+
+  it('存到領：第一年按退休時實際資產的比例領', () => {
+    const sim = simulateLifetime({
+      market, crash: false, twWeight: 0.5, saveYears: 10, annualRaise: 0, spendYears: 30, freq: 12, seed: 3,
+    }, 5000);
+    const result = analyzeLifetime(sim, { initial: 100, monthly: 2, annualSpend: 20, spendRate: 0.05 }, 'band');
+    near(result.income[0].p10, result.retire.p10 * 0.05, 1e-3);
+    near(result.income[0].p90, result.retire.p90 * 0.05, 1e-3);
+    assert.equal(result.fan.length, 41);
+  });
+});
+
 describe('假設與設定', () => {
   it('混合配置年化報酬接近歷史每年再平衡的實際值 11.8%', () => {
     near(blendedGrowth(market, 0.5), 0.118, 0.003);
@@ -115,7 +214,8 @@ describe('假設與設定', () => {
 
   it('損壞或越界的儲存內容退回預設', () => {
     assert.deepEqual(parseSettings(null), DEFAULT_SETTINGS);
-    const parsed = parseSettings({ spendYears: 9999, portfolio: 'x', market: { tw: { growth: 'a' } }, freq: 12 });
+    assert.equal(parseSettings({ mode: 'life' }).mode, 'life');
+    const parsed = parseSettings({ spendYears: 9999, portfolio: 'x', market: { tw: { growth: 'a' } }, freq: 12, rule: 'x' });
     assert.deepEqual(parsed, { ...DEFAULT_SETTINGS, freq: 12 });
   });
 });

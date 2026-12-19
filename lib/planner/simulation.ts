@@ -1,4 +1,9 @@
 import { PORTFOLIOS, type Market } from './assumptions.ts';
+import {
+  bandSuccessCurve, compareMethods, safeBandRate, spendingFans, walkSpending,
+  type MethodComparison, type SpendingMarket, type SpendingPlan, type SpendingRun, type SpendRule,
+} from './spending.ts';
+import { CONFIDENCE, findUnluckyYear, quantiles, toFanPoint, type FanPoint } from './stats.ts';
 
 // 提領蒙地卡羅，全部以「今天的購買力」計算（報酬先扣通膨，提領金額因此固定）。
 //
@@ -30,15 +35,6 @@ export interface Simulation {
   portfolios: PortfolioPaths[];
 }
 
-export interface FanPoint {
-  year: number;
-  p10: number;
-  p25: number;
-  p50: number;
-  p75: number;
-  p90: number;
-}
-
 export interface PortfolioSummary {
   success: number;
   survival: number[]; // 索引 = 年，0 為起點
@@ -58,6 +54,8 @@ export interface Analysis {
   summaries: PortfolioSummary[];
   fan: FanPoint[];
   rateCurve: RatePoint[];
+  income: FanPoint[] | null; // 上下限法每年領到的金額；固定提領每年都一樣，不需要
+  methods: MethodComparison; // 選中的買法，兩種領法對照
 }
 
 // 股災：每年 10% 機率額外暴跌，幅度以各資產自身波動率為單位，兩者同時發生。
@@ -66,7 +64,6 @@ const CRASH = { chance: 0.1, mean: -1.5, spread: 0.5 };
 const CRASH_VARIANCE = CRASH.chance * CRASH.spread ** 2
   + CRASH.chance * (1 - CRASH.chance) * CRASH.mean ** 2;
 
-const CONFIDENCE = 0.9;
 const BAD_YEAR = 0.8;
 
 // 標準常態分布的 65,536 個等機率點。每月模式要用掉 7 千萬個常態亂數，查表比逐一計算快很多；
@@ -94,13 +91,13 @@ const NORMAL_TABLE = ((): Float64Array => {
   return table;
 })();
 
-interface Random {
+export interface Random {
   uniform: () => number;
   normal: () => number;
 }
 
 // sfc32：速度快、週期遠大於每次約 1 億個亂數的用量
-function createRandom(seed: number): Random {
+export function createRandom(seed: number): Random {
   let a = seed | 0, b = 0x9e3779b9 | 0, c = 0x243f6a88 | 0, counter = 1;
   const uniform = (): number => {
     const t = (((a + b) | 0) + counter) | 0;
@@ -139,7 +136,9 @@ interface StepModel {
   independent: number;
 }
 
-function buildStepModel({ market, crash, freq }: SimulationParams): StepModel {
+type SamplerParams = Pick<SimulationParams, 'market' | 'crash' | 'freq'>;
+
+function buildStepModel({ market, crash, freq }: SamplerParams): StepModel {
   const driftOf = (growth: number, sigma: number): number =>
     (Math.log((1 + growth) / (1 + market.inflation)) - (crash ? CRASH.chance * CRASH.mean * sigma : 0)) / freq;
   const calm = crash ? 1 - CRASH_VARIANCE : 1;
@@ -159,10 +158,41 @@ function buildStepModel({ market, crash, freq }: SimulationParams): StepModel {
   };
 }
 
-export function simulate(params: SimulationParams, paths = PATH_COUNT): Simulation {
-  const { years, freq, crash } = params;
+export interface MarketSampler {
+  gains: Float64Array; // 本期實質成長倍數 [0050, VT]；重複使用同一陣列，避免每期配置物件
+  startYear: () => void;
+  step: () => void;
+}
+
+export function createSampler(params: SamplerParams, { uniform, normal }: Random): MarketSampler {
+  const { crash, freq } = params;
   const model = buildStepModel(params);
-  const { uniform, normal } = createRandom(params.seed);
+  const gains = new Float64Array(2);
+  let crashStep = -1, current = 0;
+  return {
+    gains,
+    startYear: () => {
+      current = 0;
+      crashStep = crash && uniform() < CRASH.chance ? Math.floor(uniform() * freq) : -1;
+    },
+    step: () => {
+      const z = normal();
+      let twLog = model.twDrift + model.twStep * z;
+      let vtLog = model.vtDrift + model.vtStep * (model.correlation * z + model.independent * normal());
+      if (current++ === crashStep) {
+        const jump = CRASH.mean + CRASH.spread * normal();
+        twLog += jump * model.twSigma;
+        vtLog += jump * model.vtSigma;
+      }
+      gains[0] = Math.exp(twLog);
+      gains[1] = Math.exp(vtLog);
+    },
+  };
+}
+
+export function simulate(params: SimulationParams, paths = PATH_COUNT): Simulation {
+  const { years, freq } = params;
+  const { gains, startYear, step: nextStep } = createSampler(params, createRandom(params.seed));
   const allocate = (): Float32Array[] => Array.from({ length: years }, () => new Float32Array(paths));
   const growth = PORTFOLIOS.map(allocate);
   const burden = PORTFOLIOS.map(allocate);
@@ -183,22 +213,13 @@ export function simulate(params: SimulationParams, paths = PATH_COUNT): Simulati
         twLeg[p] = total * weights[p];
         vtLeg[p] = total * (1 - weights[p]);
       }
-      const crashStep = crash && uniform() < CRASH.chance ? Math.floor(uniform() * freq) : -1;
+      startYear();
       for (let step = 0; step < freq; step++) {
-        const z = normal();
-        let twLog = model.twDrift + model.twStep * z;
-        let vtLog = model.vtDrift + model.vtStep * (model.correlation * z + model.independent * normal());
-        if (step === crashStep) {
-          const jump = CRASH.mean + CRASH.spread * normal();
-          twLog += jump * model.twSigma;
-          vtLog += jump * model.vtSigma;
-        }
-        const twGain = Math.exp(twLog);
-        const vtGain = Math.exp(vtLog);
+        nextStep();
         for (let p = 0; p < count; p++) {
           load[p] += 1 / (twLeg[p] + vtLeg[p]);
-          twLeg[p] *= twGain;
-          vtLeg[p] *= vtGain;
+          twLeg[p] *= gains[0];
+          vtLeg[p] *= gains[1];
         }
       }
       for (let p = 0; p < count; p++) {
@@ -230,39 +251,6 @@ function shareWithin(sorted: Float32Array, limit: number): number {
   return low / sorted.length;
 }
 
-// 就地部分排序，回傳第 k 小的值（Hoare quickselect）；只要幾個分位數時比整批排序快數倍
-function selectNth(values: Float32Array, k: number, from = 0): number {
-  let left = from, right = values.length - 1;
-  while (left < right) {
-    const pivot = values[(left + right) >>> 1];
-    let i = left, j = right;
-    while (i <= j) {
-      while (values[i] < pivot) i++;
-      while (values[j] > pivot) j--;
-      if (i <= j) {
-        const held = values[i];
-        values[i++] = values[j];
-        values[j--] = held;
-      }
-    }
-    if (k <= j) right = j;
-    else if (k >= i) left = i;
-    else break;
-  }
-  return values[k];
-}
-
-// levels 需由小到大：每次只需在前一個分位數右側繼續找
-function quantiles(values: Float32Array, levels: readonly number[]): number[] {
-  let from = 0;
-  return levels.map((level) => {
-    const k = Math.min(values.length - 1, Math.floor(values.length * level));
-    const found = selectNth(values, k, from);
-    from = k;
-    return found;
-  });
-}
-
 function balancesAt(paths: PortfolioPaths, yearIndex: number, perStep: number): Float32Array {
   const growth = paths.growth[yearIndex];
   const burden = paths.burden[yearIndex];
@@ -279,15 +267,14 @@ function countWithin(values: Float32Array, limit: number): number {
   return count;
 }
 
-function badStartFailure(paths: PortfolioPaths, limit: number): number | null {
+function badStartFailure(paths: PortfolioPaths, isShort: (path: number) => boolean): number | null {
   if (paths.growth.length < 2) return null;
   const [first, second] = paths.growth;
-  const last = paths.burden[paths.burden.length - 1];
   let starts = 0, failures = 0;
   for (let i = 0; i < first.length; i++) {
     if (first[i] >= 1 || second[i] >= first[i]) continue;
     starts++;
-    if (last[i] > limit) failures++;
+    if (isShort(i)) failures++;
   }
   return starts === 0 ? null : failures / starts;
 }
@@ -301,14 +288,14 @@ function badYearChance(paths: PortfolioPaths): number {
 function summarize(sim: Simulation, paths: PortfolioPaths, perStep: number): PortfolioSummary {
   const limit = perStep > 0 ? 1 / perStep : Infinity;
   const survival = [1, ...paths.burden.map((values) => countWithin(values, limit) / sim.paths)];
-  const unlucky = survival.findIndex((share) => share < CONFIDENCE);
+  const last = paths.burden[sim.years - 1];
   return {
     success: survival[sim.years],
     survival,
     safeRate: sim.freq / paths.finalBurdenSorted[Math.min(sim.paths - 1, Math.floor(sim.paths * CONFIDENCE))],
     medianEnd: quantiles(balancesAt(paths, sim.years - 1, perStep), [0.5])[0],
-    unluckyYear: unlucky === -1 ? null : unlucky,
-    badStartFailure: badStartFailure(paths, limit),
+    unluckyYear: findUnluckyYear(survival),
+    badStartFailure: badStartFailure(paths, (path) => last[path] > limit),
     badYearChance: badYearChance(paths),
   };
 }
@@ -316,23 +303,56 @@ function summarize(sim: Simulation, paths: PortfolioPaths, perStep: number): Por
 function buildFan(paths: PortfolioPaths, perStep: number): FanPoint[] {
   const start: FanPoint = { year: 0, p10: 1, p25: 1, p50: 1, p75: 1, p90: 1 };
   return [start, ...paths.growth.map((_, index) => {
-    const [p10, p25, p50, p75, p90] = quantiles(balancesAt(paths, index, perStep), [0.1, 0.25, 0.5, 0.75, 0.9]);
-    return { year: index + 1, p10, p25, p50, p75, p90 };
+    return toFanPoint(index + 1, balancesAt(paths, index, perStep));
   })];
 }
 
 // 2%～12%，每 0.5% 一點
 const RATE_STEPS = Array.from({ length: 21 }, (_, i) => (4 + i) / 200);
 
-// annualRate：每年提領總額 ÷ 起始資產
-export function analyze(sim: Simulation, annualRate: number, portfolioIndex: number): Analysis {
+const toMarket = (sim: Simulation, { growth, burden }: PortfolioPaths): SpendingMarket =>
+  ({ freq: sim.freq, origin: null, growth, burden });
+
+function summarizeBand(sim: Simulation, paths: PortfolioPaths, { survival, alive, end }: SpendingRun): PortfolioSummary {
+  return {
+    success: survival[sim.years],
+    survival,
+    safeRate: safeBandRate(toMarket(sim, paths)),
+    medianEnd: quantiles(end, [0.5])[0],
+    unluckyYear: findUnluckyYear(survival),
+    badStartFailure: badStartFailure(paths, (path) => alive[path] === 0),
+    badYearChance: badYearChance(paths),
+  };
+}
+
+function analyzeBand(sim: Simulation, plan: SpendingPlan, portfolioIndex: number): Analysis {
+  const markets = sim.portfolios.map((paths) => toMarket(sim, paths));
+  const { run, assets, income } = spendingFans(markets[portfolioIndex], { ...plan, rule: 'band' });
+  const runs = markets.map((market, index) => (index === portfolioIndex ? run : walkSpending(market, { ...plan, rule: 'band' })));
+  const curves = markets.map((market) => bandSuccessCurve(market, RATE_STEPS));
+  return {
+    summaries: sim.portfolios.map((paths, index) => summarizeBand(sim, paths, runs[index])),
+    fan: assets,
+    rateCurve: RATE_STEPS.map((rate, step) => ({ rate, success: curves.map((curve) => curve[step]) })),
+    income,
+    methods: compareMethods(markets[portfolioIndex], plan, { rule: 'band', run }),
+  };
+}
+
+// annualRate：每年（上下限法為第一年）提領總額 ÷ 起始資產
+export function analyze(sim: Simulation, annualRate: number, portfolioIndex: number, rule: SpendRule = 'fixed'): Analysis {
+  const plan: SpendingPlan = { rate: annualRate, start: null, amount: annualRate };
+  if (rule === 'band') return analyzeBand(sim, plan, portfolioIndex);
   const perStep = annualRate / sim.freq;
+  const selected = sim.portfolios[portfolioIndex];
   return {
     summaries: sim.portfolios.map((paths) => summarize(sim, paths, perStep)),
-    fan: buildFan(sim.portfolios[portfolioIndex], perStep),
+    fan: buildFan(selected, perStep),
     rateCurve: RATE_STEPS.map((rate) => ({
       rate,
       success: sim.portfolios.map((paths) => shareWithin(paths.finalBurdenSorted, sim.freq / rate)),
     })),
+    income: null,
+    methods: compareMethods(toMarket(sim, selected), plan, null),
   };
 }

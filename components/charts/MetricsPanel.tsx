@@ -88,7 +88,7 @@ export default function MetricsPanel({ portfolioId, refreshKey }: Props): ReactE
       <div className="mb-5 sm:w-72">
         <Segmented
           label="績效檢視"
-          hideLabel
+          layout="tabs"
           value={settings.view}
           options={[{ value: 'actual', label: '實際績效' }, { value: 'backtest', label: '組合回測' }]}
           onChange={(view) => change({ view })}

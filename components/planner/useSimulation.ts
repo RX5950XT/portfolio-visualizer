@@ -1,30 +1,30 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { SimulationClient, type SimulationRequest, type SimulationResponse } from '@/lib/planner/simulation-client';
+import { SimulationClient, type PlannerRequest, type SimulationResponse } from '@/lib/planner/simulation-client';
 
-interface SimulationState {
-  response: SimulationResponse | null;
+export interface SimulationState<R extends PlannerRequest> {
+  response: SimulationResponse<R> | null;
   pending: boolean;
   failed: boolean;
   retry: () => void;
 }
 
-export function useSimulation(request: SimulationRequest): SimulationState {
-  const [response, setResponse] = useState<SimulationResponse | null>(null);
+export function useSimulation<R extends PlannerRequest>(request: R): SimulationState<R> {
+  const [response, setResponse] = useState<SimulationResponse<R> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [crashedAttempt, setCrashedAttempt] = useState<number | null>(null);
-  const client = useRef<SimulationClient | null>(null);
+  const client = useRef<SimulationClient<R> | null>(null);
   const key = JSON.stringify(request);
 
   useEffect(() => {
-    const current = new SimulationClient(setResponse, () => setCrashedAttempt(attempt));
+    const current = new SimulationClient<R>(setResponse, () => setCrashedAttempt(attempt));
     client.current = current;
     return () => current.dispose();
   }, [attempt]);
 
   useEffect(() => {
-    client.current?.run(JSON.parse(key) as SimulationRequest);
+    client.current?.run(JSON.parse(key) as R);
   }, [key, attempt]);
 
   const upToDate = response !== null && JSON.stringify(response.request) === key;

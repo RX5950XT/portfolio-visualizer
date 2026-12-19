@@ -6,7 +6,9 @@ import { Area, CartesianGrid, ComposedChart, Legend, Line, LineChart, ReferenceL
 import { AXIS, ChartTooltip, formatAxisWan, GRID, LEGEND_STYLE } from '@/components/planner/chart-theme';
 import { formatChance, formatPercent, formatWan } from '@/components/planner/format';
 import { PORTFOLIOS } from '@/lib/planner/assumptions';
-import type { FanPoint, PortfolioSummary, RatePoint } from '@/lib/planner/simulation';
+import type { PortfolioSummary, RatePoint } from '@/lib/planner/simulation';
+import type { SpendRule } from '@/lib/planner/spending';
+import type { FanPoint } from '@/lib/planner/stats';
 
 const MARGIN = { top: 5, right: 20, left: 0, bottom: 5 };
 
@@ -45,22 +47,45 @@ interface FanRow {
   source: FanPoint;
 }
 
+const toFanRows = (fan: FanPoint[], scale: number): FanRow[] => fan.map((point) => ({
+  year: point.year,
+  wide: [point.p10 * scale, point.p90 * scale],
+  middle: [point.p25 * scale, point.p75 * scale],
+  median: point.p50 * scale,
+  source: point,
+}));
+
+const fanMarks = (color: string): ReactElement[] => [
+  <Area key="wide" dataKey="wide" type="monotone" stroke="none" fill={color} fillOpacity={0.16} activeDot={false} isAnimationActive={false} />,
+  <Area key="middle" dataKey="middle" type="monotone" stroke="none" fill={color} fillOpacity={0.28} activeDot={false} isAnimationActive={false} />,
+  <Line key="median" dataKey="median" type="monotone" stroke={color} strokeWidth={2.5} dot={false} isAnimationActive={false} />,
+];
+
+const fanTooltipRows = ({ p10, p25, p50, p75, p90 }: FanPoint, scale: number, color: string): { label: string; value: string; color?: string }[] => [
+  { label: '運氣很好', value: formatWan(p90 * scale) },
+  { label: '運氣不錯', value: formatWan(p75 * scale) },
+  { label: '運氣普通', value: formatWan(p50 * scale), color },
+  { label: '運氣不好', value: formatWan(p25 * scale) },
+  { label: '運氣很差', value: formatWan(p10 * scale) },
+];
+
+function fanTitle(year: number, retireYear?: number): string {
+  if (retireYear === undefined) return `第 ${year} 年底`;
+  if (year < retireYear) return `第 ${year} 年底，存錢中`;
+  return year === retireYear ? `第 ${year} 年底，開始提領` : `第 ${year} 年底，已提領 ${year - retireYear} 年`;
+}
+
 interface FanChartProps {
   fan: FanPoint[];
   initial: number;
   portfolio: typeof PORTFOLIOS[number];
+  retireYear?: number; // 前面還有存錢期時，從第幾年底開始提領
 }
 
-export function FanChart({ fan, initial, portfolio: { color, label } }: FanChartProps): ReactElement {
+export function FanChart({ fan, initial, portfolio: { color, label }, retireYear }: FanChartProps): ReactElement {
   // 運氣好的路徑會漲到幾十倍，全部畫出來就看不到真正要注意的低處，所以預設放大低處
   const [zoomed, setZoomed] = useState(true);
-  const rows: FanRow[] = fan.map((point) => ({
-    year: point.year,
-    wide: [point.p10 * initial, point.p90 * initial],
-    middle: [point.p25 * initial, point.p75 * initial],
-    median: point.p50 * initial,
-    source: point,
-  }));
+  const rows = toFanRows(fan, initial);
   const peak = Math.max(...fan.map(({ p90 }) => p90));
   const focus = Math.max(1.5, ...fan.map(({ p50 }) => p50 * 1.1));
   const canZoom = peak > focus * 1.2;
@@ -68,7 +93,7 @@ export function FanChart({ fan, initial, portfolio: { color, label } }: FanChart
 
   return (
     <ChartFrame
-      title={`資產會剩多少（${label}）`}
+      title={retireYear === undefined ? `資產會剩多少（${label}）` : `從存錢到提領（${label}）`}
       note="線是運氣普通的情況；十種未來裡，五種落在深色、八種落在淺色範圍內"
       height="h-72"
       action={canZoom ? (
@@ -90,23 +115,46 @@ export function FanChart({ fan, initial, portfolio: { color, label } }: FanChart
         <YAxis tickFormatter={formatAxisWan} width={64} axisLine={false} allowDataOverflow domain={[0, top]} {...AXIS} />
         <Tooltip content={({ active, payload }) => {
           const row = payload?.[0]?.payload as FanRow | undefined;
-          if (!active || !row) return null;
-          const { p10, p25, p50, p75, p90 } = row.source;
-          return (
-            <ChartTooltip title={`第 ${row.year} 年底`} rows={[
-              { label: '運氣很好', value: formatWan(p90 * initial) },
-              { label: '運氣不錯', value: formatWan(p75 * initial) },
-              { label: '運氣普通', value: formatWan(p50 * initial), color },
-              { label: '運氣不好', value: formatWan(p25 * initial) },
-              { label: '運氣很差', value: formatWan(p10 * initial) },
-            ]} />
-          );
+          return active && row
+            ? <ChartTooltip title={fanTitle(row.year, retireYear)} rows={fanTooltipRows(row.source, initial, color)} />
+            : null;
         }} />
-        <Area dataKey="wide" type="monotone" stroke="none" fill={color} fillOpacity={0.16} activeDot={false} isAnimationActive={false} />
-        <Area dataKey="middle" type="monotone" stroke="none" fill={color} fillOpacity={0.28} activeDot={false} isAnimationActive={false} />
-        <Line dataKey="median" type="monotone" stroke={color} strokeWidth={2.5} dot={false} isAnimationActive={false} />
-        <ReferenceLine y={initial} stroke="#bdbdbd" strokeDasharray="6 3"
-          label={{ value: '起始資產', position: 'insideBottomRight', fill: '#c8c8c8', fontSize: 12 }} />
+        {fanMarks(color)}
+        {retireYear === undefined ? (
+          <ReferenceLine y={initial} stroke="#bdbdbd" strokeDasharray="6 3"
+            label={{ value: '起始資產', position: 'insideBottomRight', fill: '#c8c8c8', fontSize: 12 }} />
+        ) : (
+          <ReferenceLine x={retireYear} stroke="#ededed" strokeDasharray="6 3"
+            label={{ value: '開始提領', position: retireYear > fan.length * 0.7 ? 'insideTopRight' : 'insideTopLeft', fill: '#ededed', fontSize: 12 }} />
+        )}
+      </ComposedChart>
+    </ChartFrame>
+  );
+}
+
+interface IncomeChartProps {
+  income: FanPoint[];
+  freq: 1 | 12;
+  scale: number; // 結果換算成萬元的倍數
+  portfolio: typeof PORTFOLIOS[number];
+}
+
+export function IncomeChart({ income, freq, scale, portfolio: { color } }: IncomeChartProps): ReactElement {
+  const perPeriod = scale / freq;
+  const period = freq === 12 ? '月' : '年';
+  return (
+    <ChartFrame title={`每${period}能領多少`} note="今天的購買力。線是運氣普通的情況，深淺色的意思與上圖相同" height="h-64">
+      <ComposedChart data={toFanRows(income, perPeriod)} margin={MARGIN}>
+        <CartesianGrid {...GRID} />
+        <XAxis dataKey="year" type="number" domain={[1, 'dataMax']} allowDecimals={false} unit="年" {...AXIS} />
+        <YAxis tickFormatter={formatAxisWan} width={64} axisLine={false} domain={[0, 'auto']} {...AXIS} />
+        <Tooltip content={({ active, payload }) => {
+          const row = payload?.[0]?.payload as FanRow | undefined;
+          return active && row
+            ? <ChartTooltip title={`提領第 ${row.year} 年，每${period}領`} rows={fanTooltipRows(row.source, perPeriod, color)} />
+            : null;
+        }} />
+        {fanMarks(color)}
       </ComposedChart>
     </ChartFrame>
   );
@@ -172,13 +220,14 @@ interface RateChartProps {
   freq: 1 | 12;
   years: number;
   selected: number;
+  rule: SpendRule;
 }
 
-export function RateChart({ curve, rate, initial, freq, years, selected }: RateChartProps): ReactElement {
+export function RateChart({ curve, rate, initial, freq, years, selected, rule }: RateChartProps): ReactElement {
   const first = curve[0].rate;
   const last = curve[curve.length - 1].rate;
   return (
-    <ChartFrame title="多領一點會怎樣" note={`每年領起始資產的幾 %，對應領滿 ${years} 年的機會`} height="h-64">
+    <ChartFrame title="多領一點會怎樣" note={`${rule === 'band' ? '第一年' : '每年'}領起始資產的幾 %，對應領滿 ${years} 年的機會`} height="h-64">
       <LineChart data={curve} margin={MARGIN}>
         <CartesianGrid {...GRID} />
         <XAxis dataKey="rate" type="number" domain={[first, last]} ticks={[0.02, 0.04, 0.06, 0.08, 0.1, 0.12]}
