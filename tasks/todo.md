@@ -1,5 +1,5 @@
 # portfolio-visualizer todo
-最後更新：2026-11-19
+最後更新：2026-12-19
 
 ## 現況（交接）
 - 個人投資組合儀表板（Next.js 16 + Supabase）＋ Streamable HTTP MCP；功能、部署、MCP 用法與目錄見 `README.md`，安全與架構規範見 `AGENTS.md`。
@@ -34,6 +34,13 @@
 - `braces` 官方無修補版：Next ESLint 唯一 caller 改由私有 workspace `tools/next-eslint-glob` 提供（超過 1000 路徑明確拒絕）；上游移除後刪掉此替代層。`npm audit` 全等級 0。
 - `.gitignore` 排除所有層級 `node_modules`（tools workspace 有巢狀依賴）。
 - SQL migration 有兩份：根目錄 `migrations/`（手動清單）與 `supabase/migrations/`（CLI 套用），內容冪等。
+
+## 未來試算（`lib/planner/`、`components/planner/`）
+- 純前端、不動資料庫與 API，設定存 localStorage（逐欄驗證）；未加進 MCP。
+- 提領模擬全用實質購買力。每條路徑只存累積成長 G 與提領負擔 S=Σ1/G，餘額＝G×(1−w×S)，所以改提領金額不必重跑；改年數、頻率、假設才重跑（每年約 0.5 秒、每月約 2～4 秒，最多約 120MB，跑在 Web Worker）。
+- 股災模式只改分布形狀，平均、波動、相關都補償回原值（有測試）。
+- 預設假設在 `assumptions.ts`，更新時數字與說明期間要一起改。Yahoo 的 0050 在 2014 年前未調整分割、USDTWD 2014 有壞點，不可直接拿來算；0050 用 FinMind 價格＋除息還原。VT 為台幣計、配息扣 30%。
+- 0050 歷史平均 14.8% 被 2024～2026 拉高，算到 2023 年底只有 9.6%，所以另設「保守」。
 
 ## 驗證方式
 - `npm test`、`npx tsc --noEmit`、`npm run lint`（0 error，既有 4～5 個 warning）、`npm run build`。

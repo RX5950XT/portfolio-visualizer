@@ -23,6 +23,10 @@
 - **MCP**（`/api/mcp`）：讓支援 Streamable HTTP 與自訂 Authorization header 的 AI 讀取投資組合清單、持股、現金、成本、未實現損益、配置比例、買賣紀錄與已實現損益，以及績效、走勢、每日損益、配息、配置透視、ETF 費用率，並可新增、賣出、編輯持股與設定現金。於 `/settings` 建立或撤銷專用金鑰；用法見「連接 AI 的 MCP」。
 - **配置透視 / 揭穿真實重倉**（首頁可展開）：穿透 ETF 持股（Yahoo `topHoldings`），合併「直接持有 + 透過 ETF」算出真實重倉 Top 10，單一標的 >10% 標記 ⚠️，並呈現產業 / 地區分佈。
 - **績效分析**（首頁可展開）：TWR 累積、YTD、年度與年化報酬，並列 XIRR 個人資金年化；另含 S&P 500 超額報酬、年化波動率、Sharpe、Sortino、勝率，以及回撤歷時與復原資訊。
+- **未來試算**（首頁可展開）：
+  - **定期定額**：現有資產＋每月投入（可逐年增加）的複利成長，並換算成今天的購買力；結果可直接帶去試算提領。
+  - **退休提領**：10 萬次蒙地卡羅模擬，預設每年年初提領，可改每月月初。顯示領滿的機會、九成把握下最多可領多少、資產分布圖、逐年存活率、提領率敏感度，並比較 0050／各半／VT；可加入股災情境。
+  - 預設報酬、波動與物價取自 0050、VT、主計總處 CPI 的實際數據（另有不含近三年大漲的「保守」版），都可自行修改。全部在瀏覽器計算，不寫資料庫；未計台股股利稅、健保補充費等稅費。
 - **配息追蹤**（首頁可展開）：近 12 月配息、預估年配息、殖利率與殖利率@成本、即將除息清單（美股經匯率換算 TWD）。
 
 ### 🌍 全球市場支援
@@ -238,7 +242,7 @@ portfolio-app/
 │   │   ├── insights/       # 配置透視 / ETF 穿透
 │   │   ├── mcp/            # MCP（專用 Bearer 金鑰）
 │   │   └── settings/       # 登入與 MCP 金鑰設定（admin）
-│   ├── dashboard/          # 主控台（摘要、資產配置、走勢；五個分析分頁）
+│   ├── dashboard/          # 主控台（摘要、資產配置、走勢；六個分析分頁）
 │   ├── transactions/       # 賣出 / 交易紀錄頁面
 │   ├── dividends/          # 配息追蹤頁
 │   ├── insights/           # 配置透視頁
@@ -250,7 +254,8 @@ portfolio-app/
 │   ├── holdings/           # 持股列表與表單
 │   ├── transactions/       # 交易列表
 │   ├── insights/           # 分佈長條圖 / 真實重倉表
-│   ├── AnalysisPanels.tsx  # 績效、每日損益、賣出、配息、配置透視分頁
+│   ├── AnalysisPanels.tsx  # 績效、每日損益、賣出、配息、配置透視、未來試算分頁
+│   ├── planner/            # 未來試算（定期定額、退休提領）
 │   ├── McpSettings.tsx     # MCP 金鑰與連線設定
 │   ├── portfolios/         # 投資組合選擇器
 │   ├── Logo.tsx            # 共用品牌標誌元件
@@ -267,6 +272,7 @@ portfolio-app/
 │   ├── mcp-data.ts         # MCP 資料存取（呼叫 analytics / trades，排除 Demo）
 │   ├── trades.ts           # 新增、賣出、編輯持股與設定現金（網站 API 與 MCP 共用）
 │   ├── analytics/          # 績效、走勢、每日損益、配息、配置透視、ETF 費用率計算（網站 API 與 MCP 共用）
+│   ├── planner/            # 未來試算的計算核心、預設假設與 Web Worker
 │   ├── stocks.ts           # 股價 / 匯率 / 配息 API 封裝
 │   ├── yahoo-crumb.ts      # Yahoo quoteSummary crumb 認證
 │   ├── etf-holdings.ts     # ETF 持股穿透

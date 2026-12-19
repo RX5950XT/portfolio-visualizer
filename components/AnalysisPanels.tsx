@@ -3,7 +3,7 @@
 import { useRef, useSyncExternalStore } from 'react';
 import type { KeyboardEvent, ReactElement } from 'react';
 import dynamic from 'next/dynamic';
-import { Activity, BarChart3, Coins, History, Layers, RefreshCw } from 'lucide-react';
+import { Activity, BarChart3, Calculator, Coins, History, Layers, RefreshCw } from 'lucide-react';
 
 function LoadingPanel(): ReactElement {
   return <div className="flex h-32 items-center justify-center" role="status" aria-label="載入分析資料"><RefreshCw className="h-5 w-5 animate-spin text-primary" /></div>;
@@ -14,6 +14,7 @@ const TransactionsPanel = dynamic(() => import('@/components/transactions/Transa
 const DividendsPanel = dynamic(() => import('@/components/insights/DividendsPanel'), { loading: LoadingPanel });
 const DailyPnLChart = dynamic(() => import('@/components/charts/DailyPnLChart'), { loading: LoadingPanel });
 const LookthroughPanel = dynamic(() => import('@/components/insights/LookthroughPanel'), { loading: LoadingPanel });
+const PlannerPanel = dynamic(() => import('@/components/planner/PlannerPanel'), { loading: LoadingPanel });
 
 const PANELS = [
   { id: 'performance', label: '績效分析', icon: Activity },
@@ -21,6 +22,7 @@ const PANELS = [
   { id: 'transactions', label: '賣出紀錄', icon: History },
   { id: 'dividends', label: '配息追蹤', icon: Coins },
   { id: 'lookthrough', label: '配置透視', icon: Layers },
+  { id: 'planner', label: '未來試算', icon: Calculator },
 ] as const;
 
 type PanelId = typeof PANELS[number]['id'];
@@ -28,6 +30,7 @@ type PanelId = typeof PANELS[number]['id'];
 interface Props {
   portfolioId: string | null;
   refreshKey: number;
+  totalAssets: number;
   onTransactionsChange: () => void;
 }
 
@@ -59,7 +62,7 @@ function subscribe(notify: () => void): () => void {
   return () => listeners.delete(notify);
 }
 
-export default function AnalysisPanels({ portfolioId, refreshKey, onTransactionsChange }: Props): ReactElement {
+export default function AnalysisPanels({ portfolioId, refreshKey, totalAssets, onTransactionsChange }: Props): ReactElement {
   const active = useSyncExternalStore(subscribe, readTab, () => null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const contentProps = { portfolioId, refreshKey };
@@ -78,7 +81,7 @@ export default function AnalysisPanels({ portfolioId, refreshKey, onTransactions
   return (
     <section aria-label="投資分析" className="mb-6 min-w-0 rounded-xl border border-border bg-card">
       <div role="tablist" aria-label="投資分析" onKeyDown={onKeyDown}
-        className={`grid grid-cols-5 sm:flex sm:gap-1 sm:px-2 ${activePanel ? 'border-b border-border' : ''}`}>
+        className={`grid grid-cols-3 sm:grid-cols-6 md:flex md:gap-1 md:px-2 ${activePanel ? 'border-b border-border' : ''}`}>
         {PANELS.map(({ id, label, icon: Icon }, index) => {
           const selected = id === active;
           return (
@@ -88,13 +91,13 @@ export default function AnalysisPanels({ portfolioId, refreshKey, onTransactions
               tabIndex={selected || (!active && index === 0) ? 0 : -1}
               title={selected ? '再點一次收起' : undefined}
               onClick={() => select(selected ? null : id)}
-              className={`relative flex min-h-12 items-center justify-center gap-2 px-1 text-sm font-medium transition-colors sm:px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:transition-colors ${selected ? 'text-primary after:bg-primary' : 'text-muted hover:text-foreground after:bg-transparent'}`}>
-              <Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
+              className={`relative flex min-h-12 items-center justify-center gap-2 px-1 text-sm font-medium transition-colors md:px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:transition-colors ${selected ? 'text-primary after:bg-primary' : 'text-muted hover:text-foreground after:bg-transparent'}`}>
+              <Icon className="hidden h-4 w-4 shrink-0 md:block" aria-hidden="true" />
               {label}
             </button>
           );
         })}
-        {!activePanel && <span className="hidden self-center pl-2 text-xs text-muted sm:block">點選查看</span>}
+        {!activePanel && <span className="hidden self-center pl-2 text-xs text-muted lg:block">點選查看</span>}
       </div>
       {activePanel && (
         <div role="tabpanel" id={`${activePanel.id}-panel`} aria-labelledby={`${activePanel.id}-tab`} className="min-w-0 p-3 sm:p-4">
@@ -103,6 +106,7 @@ export default function AnalysisPanels({ portfolioId, refreshKey, onTransactions
           {active === 'transactions' && <TransactionsPanel key={portfolioId} {...contentProps} onChange={onTransactionsChange} />}
           {active === 'dividends' && <DividendsPanel key={portfolioId} {...contentProps} />}
           {active === 'lookthrough' && <LookthroughPanel key={portfolioId} {...contentProps} />}
+          {active === 'planner' && <PlannerPanel totalAssets={totalAssets} />}
         </div>
       )}
     </section>

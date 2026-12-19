@@ -740,6 +740,7 @@ export default function DashboardPage() {
       <AnalysisPanels
         portfolioId={currentPortfolioId}
         refreshKey={chartRefreshKey}
+        totalAssets={totalValueTWD}
         onTransactionsChange={refreshData}
       />
 
